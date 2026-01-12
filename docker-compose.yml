@@ -1,0 +1,90 @@
+version: "3.8"
+
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8080:8080"
+    environment:
+      - SERVER_HOST=0.0.0.0
+      - SERVER_PORT=8080
+      - SERVER_SHUTDOWN_TIMEOUT=10s
+      - POSTGRES_HOST=postgres
+      - POSTGRES_PORT=5432
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=secret
+      - POSTGRES_DB=geo_alerts
+      - POSTGRES_SSL_MODE=disable
+      - POSTGRES_MAX_CONNS=10
+      - POSTGRES_MIN_CONNS=2
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - WEBHOOK_URL=http://webhook-mock:9090/webhook
+      - WEBHOOK_MAX_ATTEMPTS=5
+      - WEBHOOK_RETRY_INTERVAL=5s
+      - WEBHOOK_TIMEOUT=10s
+      - API_KEY=test-api-key
+      - STATS_TIME_WINDOW_MINUTES=60
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrator:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:8080/api/v1/system/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  postgres:
+    image: postgres:15-alpine
+    environment:
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=secret
+      - POSTGRES_DB=geo_alerts
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d geo_alerts"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  migrator:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ["/app/migrator", "-path", "/app/migrations", "-database", "postgres://postgres:secret@postgres:5432/geo_alerts?sslmode=disable", "up"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  webhook-mock:
+    build:
+      context: .
+      dockerfile: Dockerfile.webhook-mock
+    ports:
+      - "9090:9090"
+
+volumes:
+  postgres_data:
+  redis_data:
